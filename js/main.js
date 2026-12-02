@@ -140,7 +140,7 @@
         yaw: 0, pitch: 0, roll: 0,
         height: 1.65,
         sanity: 100, stamina: 100, battery: 100,
-        matches: 5, matchLit: false, matchTime: 0,
+        matches: 5, matchLit: false, matchTime: 0, draft: new THREE.Vector3(0, 0, -1), draftAngle: 0,
         flashlightOn: true,
         exhausted: false, sprinting: false,
         noise: 0, noisePos: new THREE.Vector3(),
@@ -1023,8 +1023,21 @@
             rig.vm.flame.getWorldPosition(rig.match.position);
             rig.match.position.y += 0.05;
             rig.vm.match.visible = true;
+            // The flame bends in the draft from the nearest way out: upright when it lies ahead,
+            // leaning hard to one side when you need to turn, guttering when it's behind you
+            if (exitDraft(draftDir)) {
+                p.draft.lerp(draftDir, 1 - Math.exp(-3 * dt)).normalize();
+                const fx = camDir.x, fz = camDir.z, fl = Math.hypot(fx, fz) || 1;
+                const ahead = (p.draft.x * fx + p.draft.z * fz) / fl;
+                const side = (p.draft.x * -fz + p.draft.z * fx) / fl;
+                p.draftAngle = Math.atan2(side, ahead);
+            } else p.draftAngle = 0;
+            const ang = p.draftAngle, behind = Math.max(0, Math.abs(ang) - 1.6);
+            const flutter = Math.sin(state.time * 13) * 0.05 + (Math.random() - 0.5) * (0.06 + behind * 0.25);
+            rig.vm.flame.material.rotation = -Math.sign(ang) * Math.min(Math.abs(ang), 1.6) * 0.62 + flutter;
             const fs = (0.85 + Math.random() * 0.3) * (0.4 + life * 0.6);
-            rig.vm.flame.scale.set(0.035 * fs, 0.07 * fs, 1);
+            const stretch = 1 + Math.min(Math.abs(ang), 1.6) * 0.12 - behind * 0.15;
+            rig.vm.flame.scale.set(0.035 * fs, 0.07 * fs * stretch, 1);
             rig.vm.mglow.material.opacity = 0.6 * life;
             if (p.matchTime <= 0) p.matchLit = false;
         } else {
@@ -1035,12 +1048,52 @@
         rig.motes.material.uniforms.camPos.value.copy(camera.position);
     }
 
+    // Which way the air is moving: toward the nearest way out, following the corridors
+    // (a path field from every exit, built once per level the first time a match is struck)
+    const draftDir = new THREE.Vector3();
+    let draftLevel = null, draftField = null;
+    function exitDraft(out) {
+        if (!level || !level.exits || !level.exits.length) return false;
+        if (draftLevel !== level) {
+            draftLevel = level;
+            draftField = null;
+            for (const ex of level.exits) {
+                if (!ex.cell) continue;
+                const f = World.fieldFrom(ex.cell.x, ex.cell.z);
+                if (!draftField) { draftField = f; continue; }
+                for (let i = 0; i < f.length; i++) if (f[i] >= 0 && (draftField[i] < 0 || f[i] < draftField[i])) draftField[i] = f[i];
+            }
+        }
+        const p = player, C = World.CELL;
+        const cx = World.cellX(p.pos.x), cz = World.cellX(p.pos.z);
+        const n1 = draftField && World.inBounds(cx, cz) ? World.descend(draftField, cx, cz) : null;
+        let tx, tz;
+        if (n1) {
+            // Aim between the next two cells along the way, so it doesn't snap at every corner
+            const x1 = n1.x, z1 = n1.z;
+            const n2 = World.descend(draftField, x1, z1);
+            tx = (n2 ? (x1 + n2.x) / 2 : x1) * C;
+            tz = (n2 ? (z1 + n2.z) / 2 : z1) * C;
+        } else {
+            let best = Infinity;
+            for (const ex of level.exits) {
+                const d = Math.hypot(ex.pos.x - p.pos.x, ex.pos.z - p.pos.z);
+                if (d < best) { best = d; tx = ex.pos.x; tz = ex.pos.z; }
+            }
+        }
+        out.set(tx - p.pos.x, 0, tz - p.pos.z);
+        if (out.lengthSq() < 1e-4) return false;
+        out.normalize();
+        return true;
+    }
+
     function lightMatch() {
         const p = player;
         if (p.matchLit || p.matches <= 0) return;
         p.matchLit = true;
         p.matchTime = 4;
         p.matches--;
+        if (exitDraft(draftDir)) p.draft.copy(draftDir);
         state.stats.matchesUsed++;
         if (cfg().matchNoise) {
             // The strike carries a long way through the water
@@ -1499,7 +1552,9 @@
         else if (level.watched > 0.5) status = 'So many of them are looking at you...';
         else if (state.angelState.looked > 0) status = 'Look away. LOOK AWAY.';
         else if (id === 4 && p.lens < 0.5 && hunter < 11) status = 'Static... RAISE THE CAMERA.';
+        else if (level.armsFlinch > 0) status = 'They shrink from the flame...';
         else if (p.matchLit && id === 3) status = 'The strike echoes across the water...';
+        else if (p.matchLit && Math.abs(p.draftAngle) > 0.6) status = 'The flame bends... there is a draft.';
         else if (p.matchLit) status = 'The warm light protects you...';
         else if (p.relicTime > 0) status = 'The relic slows the Angels...';
         else if (id === 4 && p.battery <= 0) status = 'The camera is dead. Find a battery...';
@@ -2140,7 +2195,7 @@
     window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 
     // Which build is running, and whether it found a touch screen (shown on the title screen)
-    const BUILD = '3.4';
+    const BUILD = '3.7';
     $('build-tag').textContent = `v${BUILD} · ${touchMode ? 'touch controls' : 'keyboard & mouse'}` +
         (softwareGL ? ' · your browser is not using the graphics card - turn on hardware acceleration for smooth play' : '');
     // iPhone: no fullscreen for web pages - hide the button and point to Add to Home Screen
@@ -2283,7 +2338,12 @@
     const sliders = [
         { id: 'music-volume', key: 'musicVolume', toUi: (v) => v * 100, fromUi: (v) => v / 100, label: (v) => Math.round(v * 100) + '%' },
         { id: 'sfx-volume', key: 'sfxVolume', toUi: (v) => v * 100, fromUi: (v) => v / 100, label: (v) => Math.round(v * 100) + '%' },
-        { id: 'camera-sensitivity', key: 'cameraSensitivity', toUi: (v) => (v / 0.002) * 100, fromUi: (v) => (v / 100) * 0.002, label: (v) => Math.round((v / 0.002) * 100) + '%' },
+        // Mouse sensitivity runs 0-250% on a curve: the low end is spread out so very low
+        // settings can be dialled in finely, and 100% sits a little past the middle
+        { id: 'camera-sensitivity', key: 'cameraSensitivity',
+            toUi: (v) => Math.sqrt(Math.max(0, v / 0.002) / 2.5) * 100,
+            fromUi: (v) => Math.pow(v / 100, 2) * 2.5 * 0.002,
+            label: (v) => { const pc = (v / 0.002) * 100; return (pc > 0 && pc < 10 ? pc.toFixed(1) : Math.round(pc)) + '%'; } },
         { id: 'brightness', key: 'brightness', toUi: (v) => v * 100, fromUi: (v) => v / 100, label: (v) => Math.round(v * 100) + '%' }
     ];
 
@@ -2349,6 +2409,7 @@
         get perfTier() { return perfTier; },
         startRun, loadLevel, die, completeLevel,
         get level() { return level; },
+        get rig() { return rig; },
         get scene() { return scene; },
         camera, renderer,
         teleport(x, z) { player.pos.set(x, 0, z); },

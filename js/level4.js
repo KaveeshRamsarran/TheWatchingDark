@@ -450,7 +450,7 @@ const Level4 = (() => {
         progress('Stocking camera batteries...', 0.9);
         await nextFrame();
         const pickups = [
-            ...Facility.scatter(shell, 'battery', randInt(8, 10), 3),
+            ...Facility.scatter(shell, 'battery', randInt(12, 14), 3),
             ...Facility.scatter(shell, 'matches', 2, 6)
         ];
         const notes = Facility.addNotes(scene, shell, Lore.level4);

@@ -928,6 +928,61 @@ const AudioSys = (() => {
         for (let i = 0; i < 2; i++) bubble(t + rand(0.04, 0.16), rand(180, 360), volume * 0.07, bus, rand(0.05, 0.09));
     }
 
+    // Flesh flinching from a flame: a sharp hiss and spit where the heat touches it, then a
+    // wet slither as the arm drags itself back into the wall
+    function sizzle(volume = 0.5, pan = 0) {
+        if (!live() || volume <= 0.002) return;
+        const t = ctx.currentTime + 0.005;
+        const bus = distanceBus(pan, 0, 0.2);
+        const hiss = noise();
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.setValueAtTime(rand(3200, 4200), t);
+        hp.frequency.exponentialRampToValueAtTime(1800, t + 0.5);
+        const hg = ctx.createGain();
+        hg.gain.setValueAtTime(0.0001, t);
+        hg.gain.exponentialRampToValueAtTime(0.22 * volume, t + 0.012);
+        hg.gain.exponentialRampToValueAtTime(0.06 * volume, t + 0.14);
+        hg.gain.exponentialRampToValueAtTime(0.0005, t + 0.55);
+        hiss.connect(hp);
+        hp.connect(hg);
+        hg.connect(bus);
+        hiss.start(t, Math.random() * 1.4, 0.6);
+        // Fat spitting in the heat
+        for (let i = 0; i < 9; i++) {
+            const ct = t + rand(0, 0.42);
+            const c = noise();
+            const bp = ctx.createBiquadFilter();
+            bp.type = 'bandpass';
+            bp.frequency.value = rand(2500, 6500);
+            bp.Q.value = 3;
+            const cg = ctx.createGain();
+            cg.gain.setValueAtTime(0.0001, ct);
+            cg.gain.exponentialRampToValueAtTime(rand(0.08, 0.2) * volume, ct + 0.002);
+            cg.gain.exponentialRampToValueAtTime(0.0001, ct + rand(0.008, 0.02));
+            c.connect(bp);
+            bp.connect(cg);
+            cg.connect(bus);
+            c.start(ct, Math.random() * 1.5, 0.03);
+        }
+        // The slither back into the flesh
+        const sl = noise();
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'bandpass';
+        lp.Q.value = 1.1;
+        lp.frequency.setValueAtTime(700, t + 0.06);
+        lp.frequency.exponentialRampToValueAtTime(160, t + 0.5);
+        const sg = ctx.createGain();
+        sg.gain.setValueAtTime(0.0001, t + 0.04);
+        sg.gain.exponentialRampToValueAtTime(0.4 * volume, t + 0.1);
+        sg.gain.exponentialRampToValueAtTime(0.0005, t + 0.55);
+        sl.connect(lp);
+        lp.connect(sg);
+        sg.connect(bus);
+        sl.start(t + 0.04, Math.random() * 1.4, 0.55);
+        for (let i = 0; i < 3; i++) bubble(t + rand(0.1, 0.35), rand(160, 320), volume * 0.06, bus, rand(0.05, 0.09));
+    }
+
     // A footstep on living flesh: weight sinking into soft tissue, a wet squish, then the
     // sole peeling away with a sticky crackle and a suction pop
     function fleshStep(volume = 0.5) {
@@ -1422,7 +1477,7 @@ const AudioSys = (() => {
         createVoice, stopAllVoices, destroyAllVoices,
         playMatch, playJumpscare,
         startDrone, stopDrone, heartbeat, click, flashlight, pickup, batteryDead, staticBurst, suspendAll,
-        splash, drip, clicks, wail, groan, thump, whisper, squelch, fleshStep, sting, flick, camBeep,
+        splash, drip, clicks, wail, groan, thump, whisper, squelch, sizzle, fleshStep, sting, flick, camBeep,
         setReverb, startBed, stopBeds, setListener,
         retryBlocked, unlock,
         get context() { return ctx; }

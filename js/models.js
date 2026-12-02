@@ -1652,7 +1652,9 @@ const Models = (() => {
         match.add(tip);
         const flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: Textures.flame(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
         flame.scale.set(0.035, 0.07, 1);
-        flame.position.y = 0.03;
+        // Anchored at its base, so it grows up out of the head and leans from there in a draft
+        flame.center.set(0.5, 0.12);
+        flame.position.y = 0.0035;
         match.add(flame);
         const mglow = glowSprite(0xffa040, 0.35, 0.6, false);
         mglow.position.y = 0.025;

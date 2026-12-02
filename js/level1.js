@@ -18,7 +18,7 @@ const Level1 = (() => {
         progress('Scattering supplies...', 0.85);
         await nextFrame();
         const pickups = [
-            ...Facility.scatter(shell, 'battery', randInt(5, 7), 4),
+            ...Facility.scatter(shell, 'battery', randInt(9, 11), 4),
             ...Facility.scatter(shell, 'matches', 3, 6)
         ];
         const notes = Facility.addNotes(scene, shell, Lore.level1);

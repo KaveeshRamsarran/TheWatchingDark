@@ -254,16 +254,78 @@ const Level5 = (() => {
             const dir = new THREE.Vector3(rand(-0.35, 0.35), 1, rand(-0.35, 0.35)).normalize();
             arms.push({ base, n: UP.clone(), rest: dir, dir: dir.clone(), q: new THREE.Quaternion().setFromUnitVectors(NEG_Y, dir), phase: Math.random() * 10, scale: rand(0.55, 0.8) });
         }
-        const armMesh = new THREE.InstancedMesh(armGeo, new THREE.MeshStandardMaterial({
+        // The arms are soft: each one bends along its length in the vertex shader instead of
+        // swinging as a rigid piece. A slow ripple runs from the wall out to the hand, the hand
+        // trails behind on a springy curve whenever the arm moves, and the fingers curl from
+        // the knuckles. Per arm: aArm = (phase, finger curl, bend x, bend z), in the arm's own
+        // space - it reaches along -Y, palm toward +Z, wrist at y = -1.62.
+        const armTime = { value: 0 };
+        const ARM_GLSL = `
+            attribute vec4 aArm;
+            uniform float uArmTime;
+            void armDeform(inout vec3 p, inout vec3 n) {
+                float ph = aArm.x;
+                float t = clamp(-p.y / 1.62, 0.0, 1.0);
+                // Fingers: each flexes on its own a little, all curl toward the palm together
+                float f = clamp((-p.y - 1.6) / 0.36, 0.0, 1.0);
+                if (f > 0.0) {
+                    float flex = aArm.y + 0.2 * sin(uArmTime * 2.3 + ph * 3.0 + p.x * 70.0);
+                    float a = flex * 1.35 * f;
+                    float c = cos(a), s = sin(a);
+                    vec2 r = vec2(p.y + 1.62, p.z - 0.3);
+                    p.yz = vec2(c * r.x + s * r.y, -s * r.x + c * r.y) + vec2(-1.62, 0.3);
+                    n.yz = vec2(c * n.y + s * n.z, -s * n.y + c * n.z);
+                }
+                // The limb: a travelling ripple plus the springy bend, growing toward the hand
+                float w1 = t * 5.5 - uArmTime * 2.1 - ph;
+                float w2 = t * 4.5 - uArmTime * 1.6 - ph * 1.7;
+                float amp = 0.075;
+                float dx = aArm.z * t * t + amp * t * sin(w1);
+                float dz = aArm.w * t * t + amp * t * cos(w2);
+                // Slope along the arm (zero behind the wall and past the wrist), to tilt the normals
+                float live = step(0.0, -p.y) * step(-p.y, 1.62) / -1.62;
+                float sx = (2.0 * aArm.z * t + amp * (sin(w1) + t * 5.5 * cos(w1))) * live;
+                float sz = (2.0 * aArm.w * t + amp * (cos(w2) - t * 4.5 * sin(w2))) * live;
+                n = normalize(vec3(n.x, n.y - sx * n.x - sz * n.z, n.z));
+                p.x += dx;
+                p.z += dz;
+            }
+        `;
+        const softArm = (mat, withNormals) => {
+            mat.onBeforeCompile = (sh) => {
+                sh.uniforms.uArmTime = armTime;
+                sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + ARM_GLSL);
+                if (withNormals) {
+                    sh.vertexShader = sh.vertexShader
+                        .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(normal);\nvec3 armPos = position;\narmDeform(armPos, objectNormal);')
+                        .replace('#include <begin_vertex>', 'vec3 transformed = armPos;');
+                } else {
+                    sh.vertexShader = sh.vertexShader
+                        .replace('#include <begin_vertex>', 'vec3 transformed = vec3(position);\nvec3 armN = vec3(0.0, 1.0, 0.0);\narmDeform(transformed, armN);');
+                }
+            };
+            return mat;
+        };
+        const armMesh = new THREE.InstancedMesh(armGeo, softArm(new THREE.MeshStandardMaterial({
             color: 0x9c8c86, roughness: 0.55, normalMap: skin.normalMap, normalScale: new THREE.Vector2(0.8, 0.8)
-        }), Math.max(1, arms.length));
+        }), true), Math.max(1, arms.length));
+        // Shadows bend with them
+        armMesh.customDepthMaterial = softArm(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), false);
+        armMesh.customDistanceMaterial = softArm(new THREE.MeshDistanceMaterial(), false);
         armMesh.count = arms.length;
         armMesh.frustumCulled = false;
         armMesh.castShadow = true;
+        const armData = new Float32Array(Math.max(1, arms.length) * 4);
         arms.forEach((a, i) => {
             m4.compose(a.base, a.q, sc.setScalar(a.scale));
             armMesh.setMatrixAt(i, m4);
+            Object.assign(a, { curl: 0.3, bx: 0, bz: 0, vx: 0, vz: 0, stretch: 0, burn: 0, wary: 0, hot: false, prev: a.dir.clone() });
+            armData[i * 4] = a.phase;
+            armData[i * 4 + 1] = a.curl;
         });
+        const armAttr = new THREE.InstancedBufferAttribute(armData, 4);
+        armAttr.setUsage(THREE.DynamicDrawUsage);
+        armGeo.setAttribute('aArm', armAttr);
         shell.root.add(armMesh);
 
         // ---- Faces and whole bodies pressing out through the flesh -------------------------------
@@ -309,7 +371,7 @@ const Level5 = (() => {
 
         // ---- Pickups and notes -----------------------------------------------------------
         const pickups = [
-            ...Facility.scatter(shell, 'battery', randInt(7, 8), 4),
+            ...Facility.scatter(shell, 'battery', randInt(11, 13), 4),
             ...Facility.scatter(shell, 'matches', 3, 6),
             ...Facility.scatter(shell, 'relic', 1, 12)
         ];
@@ -731,35 +793,104 @@ const Level5 = (() => {
             if (dirty) { eyeMesh.instanceMatrix.needsUpdate = true; sockets.instanceMatrix.needsUpdate = true; }
         }
 
-        const reach = new THREE.Vector3();
+        // Fire: they hate it. Strike a match and every arm within reach flinches back into the
+        // flesh with a hiss - letting go of you if one had hold - and stays wary for a while after.
+        const FLAME_R = 4.2;
+        const reach = new THREE.Vector3(), lag = new THREE.Vector3(), qInv = new THREE.Quaternion(), armScale = new THREE.Vector3();
+        const away = new THREE.Vector3();
         function updateArms(dt, time, player) {
-            let grabbed = false, dirty = false;
+            let grabbed = false, dirty = false, hiss = null, hissN = 0;
+            armTime.value = time;
             const chest = tmp.set(player.pos.x, 1.2, player.pos.z);
+            const k = 1 / Math.max(dt, 1e-3);
+            const flame = !!player.matchLit;
             for (let i = 0; i < arms.length; i++) {
                 const a = arms[i];
                 const d = Math.hypot(a.base.x - chest.x, a.base.z - chest.z);
                 if (d > 26) continue;
-                if (d < 2.8) {
-                    // It reaches for you
+                a.prev.copy(a.dir);
+                const scorched = flame && d < FLAME_R;
+                if (scorched) {
+                    if (!a.hot) {
+                        // The moment the heat touches it: a hiss, and the arm whips back
+                        a.hot = true;
+                        a.vx += (Math.random() < 0.5 ? -1 : 1) * rand(3, 5);
+                        a.vz -= rand(4, 6);
+                        hissN++;
+                        if (!hiss || d < hiss.d) hiss = { a, d };
+                    }
+                    a.wary = rand(7, 10);
+                } else {
+                    a.hot = false;
+                    a.wary = Math.max(0, a.wary - dt);
+                }
+                a.burn = damp(a.burn, scorched ? 1 : a.wary > 0 ? 0.4 : 0, scorched ? 12 : 0.9, dt);
+                let wantCurl, wantStretch = 0;
+                if (a.burn > 0.25 || a.wary > 0) {
+                    // Cowering: bent away from the flame, fist clenched, drawn half into the wall,
+                    // trembling - and it won't reach for you again until it forgets
+                    away.set(a.base.x - chest.x, 0, a.base.z - chest.z);
+                    if (away.lengthSq() < 1e-4) away.copy(a.n);
+                    away.normalize().multiplyScalar(0.55).addScaledVector(a.n, 0.8);
+                    if (a.n.y < 0.5) away.y -= 0.3;
+                    away.normalize();
+                    if (away.dot(a.n) < 0.45) away.addScaledVector(a.n, 0.45 - away.dot(a.n)).normalize();
+                    a.dir.lerp(away, 1 - Math.exp(-(scorched ? 9 : 2) * dt)).normalize();
+                    wantCurl = 1.25;
+                    wantStretch = -0.6 * a.burn;
+                } else if (d < 2.8) {
+                    // It reaches for you: fingers spread wide, the arm stretching out after you,
+                    // and the hand snapping shut once it has you
                     reach.subVectors(chest, a.base).normalize();
                     if (reach.dot(a.n) < 0.1) reach.addScaledVector(a.n, 0.1 - reach.dot(a.n)).normalize();
-                    a.dir.lerp(reach, 1 - Math.exp(-5 * dt)).normalize();
-                    if (d < 2.1) grabbed = true;
+                    a.dir.lerp(reach, 1 - Math.exp(-4 * dt)).normalize();
+                    wantStretch = 1 - d / 2.8;
+                    if (d < 2.1) { grabbed = true; wantCurl = 1.05; } else wantCurl = -0.4;
                 } else {
                     reach.copy(a.rest);
-                    reach.x += Math.sin(time * 0.7 + a.phase) * 0.12;
-                    reach.y += Math.sin(time * 0.9 + a.phase * 1.3) * 0.1;
-                    reach.z += Math.cos(time * 0.6 + a.phase) * 0.12;
-                    a.dir.lerp(reach.normalize(), 1 - Math.exp(-2 * dt)).normalize();
+                    reach.x += Math.sin(time * 0.7 + a.phase) * 0.14;
+                    reach.y += Math.sin(time * 0.9 + a.phase * 1.3) * 0.12;
+                    reach.z += Math.cos(time * 0.6 + a.phase) * 0.14;
+                    a.dir.lerp(reach.normalize(), 1 - Math.exp(-1.6 * dt)).normalize();
+                    // A slow clench and release, like something dreaming
+                    wantCurl = 0.3 + 0.35 * Math.sin(time * 0.55 + a.phase * 2.1);
                 }
                 a.q.setFromUnitVectors(NEG_Y, a.dir);
-                m4.compose(ride.copy(a.base).addScaledVector(a.n, wallWave(a.base) * (a.n.y > 0.5 ? 0.25 : 1)), a.q, sc.setScalar(a.scale));
+                // Follow-through: the hand trails behind the way the arm is swinging, on a spring
+                // that overshoots a little and settles - soft tissue, not a jointed limb
+                qInv.copy(a.q).invert();
+                lag.subVectors(a.dir, a.prev).multiplyScalar(-0.5 * k).applyQuaternion(qInv);
+                const shiver = a.burn * 0.35;
+                const tx = clamp(lag.x, -0.7, 0.7) + 0.12 * Math.sin(time * 0.45 + a.phase * 1.9) + shiver * Math.sin(time * 31 + a.phase * 7);
+                const tz = clamp(lag.z, -0.7, 0.7) + 0.1 * Math.cos(time * 0.38 + a.phase) + (grabbed ? 0.3 : 0) + shiver * Math.cos(time * 27 + a.phase * 5);
+                a.vx += ((tx - a.bx) * 38 - a.vx * 6.5) * dt;
+                a.vz += ((tz - a.bz) * 38 - a.vz * 6.5) * dt;
+                a.bx += a.vx * dt;
+                a.bz += a.vz * dt;
+                a.curl = damp(a.curl, wantCurl, wantCurl > a.curl ? 7 : 3, dt);
+                a.stretch = damp(a.stretch, wantStretch, wantStretch < a.stretch ? 10 : 4, dt);
+                armData[i * 4 + 1] = a.curl;
+                armData[i * 4 + 2] = a.bx;
+                armData[i * 4 + 3] = a.bz;
+                const st = a.stretch;
+                armScale.set(a.scale * (1 - 0.1 * st), a.scale * (1 + (st > 0 ? 0.22 : 0.18) * st), a.scale * (1 - 0.1 * st));
+                // Burned arms pull back into the flesh they came out of
+                const sink = wallWave(a.base) * (a.n.y > 0.5 ? 0.25 : 1) - a.burn * 0.35 * a.scale;
+                m4.compose(ride.copy(a.base).addScaledVector(a.n, sink), a.q, armScale);
                 armMesh.setMatrixAt(i, m4);
                 dirty = true;
             }
-            if (dirty) armMesh.instanceMatrix.needsUpdate = true;
+            if (dirty) { armMesh.instanceMatrix.needsUpdate = true; armAttr.needsUpdate = true; }
+            if (hiss) {
+                away.set(hiss.a.base.x - chest.x, 0, hiss.a.base.z - chest.z).normalize();
+                const pan = away.x * -camDir.z + away.z * camDir.x;
+                AudioSys.sizzle(Math.min(1, 0.55 + hissN * 0.12), pan);
+                AudioSys.squelch(0.6);
+                if (level.grabbed && !grabbed) HUD.toast('IT LET GO', '');
+            }
             if (grabbed && !level.grabbed) AudioSys.squelch(0.8);
             level.grabbed = grabbed;
+            level.armsFlinch = hissN > 0 ? 3 : Math.max(0, (level.armsFlinch || 0) - dt);
         }
 
         // Faces and bodies strain out toward you as you pass, and cry out through the flesh.

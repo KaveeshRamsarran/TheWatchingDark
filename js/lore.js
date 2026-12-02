@@ -54,7 +54,7 @@ const Lore = {
                 <p>Effective immediately, all personnel will carry matches at all times.</p>
                 <p>Flashlights fail. Generators fail. <strong>Fire does not.</strong></p>
                 <p>When struck, a match will cause any subject within a short distance to retreat. Do not waste them. Do not strike two at once. Do not attempt to "chase them off" - they come back angrier.</p>
-                <p>The emergency exits are marked in green. They are the only doors on this level that lead anywhere.</p>
+                <p>The emergency exits are marked in green. They are the only doors on this level that lead anywhere. If you lose your way, strike a match and hold still: <strong>the flame leans toward the stairwell draughts.</strong></p>
                 <p class="note-signature">- Management</p>`
         },
         {
@@ -292,7 +292,7 @@ const Lore = {
                 <p>Almost none of them are left down here. They climbed - up through the water, into the halls, into the garden. <strong>They were running away from this place.</strong></p>
                 <p>The walls are breathing. I can feel a heartbeat through my shoes. It gets faster the further down I go.</p>
                 <p>There are eyes in the flesh. They stare at me, and when I turn to look they roll back white. If I stand still I can hear them move.</p>
-                <p>Keep your light on. Don't let the arms touch you. Don't follow the woman.</p>
+                <p>Keep your light on. Don't let the arms touch you - <strong>they can't stand a flame</strong>. Don't follow the woman.</p>
                 <p>And <em>do not look up for long</em>.</p>
                 <p class="note-signature">- E.M.</p>`
         },
